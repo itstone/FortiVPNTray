@@ -22,7 +22,10 @@ final class AppModel: ObservableObject {
     @Published var helperFeedback: String?
     @Published var helperFeedbackIsError = false
     @Published var helperBusy = false
+    @Published var vpnDependency = VPNDependencyStatus(engineInstalled: false, homebrewInstalled: false)
+    @Published var dependencyFeedback: String?
     @Published var settingsVisible = false
+    @Published var licensesVisible = false
     @Published var tab = "connection"
     @Published var certificate: CertificatePrompt?
     @Published var samlURL: URL?
@@ -40,6 +43,14 @@ final class AppModel: ObservableObject {
     private var operation: Task<Void, Never>?
     private var previousSample: (Date, UInt64, UInt64)?
     let smokeTest: Bool
+    var localizer: AppLocalizer { AppLocalizer(language: settings.language) }
+    func t(_ key: String) -> String { localizer.text(key) }
+    func f(_ key: String, _ arguments: String...) -> String {
+        String(format: t(key), locale: Locale(identifier: settings.language.rawValue), arguments: arguments)
+    }
+    func message(_ source: String) -> String { localizer.message(source) }
+    var colorScheme: ColorScheme { settings.theme == .dark ? .dark : .light }
+    var appearanceName: NSAppearance.Name { settings.theme == .dark ? .darkAqua : .aqua }
     var selected: VPNProfile? { profiles.first { $0.id == selectedID } }
     var hasSession: Bool { activeID != nil }
     var mayEdit: Bool { !hasSession && storageAvailable }
@@ -50,6 +61,7 @@ final class AppModel: ObservableObject {
 
     init(smokeTest: Bool = false) {
         self.smokeTest = smokeTest
+        vpnDependency = smokeTest ? VPNDependencyStatus(engineInstalled: false, homebrewInstalled: true) : .inspect()
         store = ConfigurationStore(directory: smokeTest ? FileManager.default.temporaryDirectory.appendingPathComponent("fortivpntray-smoke-\(UUID().uuidString)") : nil)
         do {
             profiles = try store.profiles()
@@ -174,6 +186,34 @@ final class AppModel: ObservableObject {
                 try save(profile, password: "")
                 connect()
             } catch { self.error = error.localizedDescription }
+        }
+    }
+    func refreshDependencies() {
+        guard !smokeTest else { return }
+        vpnDependency = .inspect()
+        dependencyFeedback = nil
+    }
+    func installVPNDependency() {
+        guard !smokeTest, !hasSession else { return }
+        refreshDependencies()
+        guard !vpnDependency.engineInstalled else { return }
+        guard vpnDependency.homebrewInstalled else {
+            dependencyFeedback = "Install Homebrew from brew.sh first, then click Refresh."
+            return
+        }
+        guard let script = Bundle.main.url(forResource: "install-openfortivpn", withExtension: "command"),
+              FileManager.default.isExecutableFile(atPath: script.path),
+              let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
+            dependencyFeedback = "The installer or Terminal is unavailable. Run brew install openfortivpn in Terminal."
+            return
+        }
+        Task {
+            do {
+                _ = try await NSWorkspace.shared.open([script], withApplicationAt: terminal, configuration: NSWorkspace.OpenConfiguration())
+                dependencyFeedback = "Finish the installation in Terminal, then click Refresh here to verify it."
+            } catch {
+                dependencyFeedback = "Could not open Terminal: \(error.localizedDescription) Run brew install openfortivpn manually."
+            }
         }
     }
     func refreshHelper() {

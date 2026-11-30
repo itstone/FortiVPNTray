@@ -105,7 +105,7 @@ public enum Commands {
 public enum HelperInstaller {
     public static func install(resourceDirectory: URL) throws {
         let source = resourceDirectory.appendingPathComponent("openvpngui-helper")
-        guard FileManager.default.isExecutableFile(atPath: source.path) else { throw VPNError("The bundled helper is missing. Rebuild the .app using native/scripts/build.sh.") }
+        guard FileManager.default.isExecutableFile(atPath: source.path) else { throw VPNError("The bundled helper is missing. Rebuild the .app using macos/scripts/build.sh.") }
         let destination = "/Library/PrivilegedHelperTools/\(AppIdentity.helperLabel)"
         let plistPath = "/Library/LaunchDaemons/\(AppIdentity.helperLabel).plist"
         let plist: [String: Any] = ["Label": AppIdentity.helperLabel, "ProgramArguments": [destination],

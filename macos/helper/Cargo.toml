@@ -2,6 +2,7 @@
 name = "openvpngui-helper"
 version = "0.1.9"
 edition = "2021"
+license = "MIT"
 
 [[bin]]
 name = "openvpngui-helper"

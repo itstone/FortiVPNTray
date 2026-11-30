@@ -16,12 +16,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-docs
       - name: Verify Apple Silicon runner
         run: test "$(uname -m)" = arm64
       - name: Test Swift core
         run: |
           set +e
-          native/scripts/test.sh 2>&1 | tee "$RUNNER_TEMP/swift-tests.log"
+          macos/scripts/test.sh 2>&1 | tee "$RUNNER_TEMP/swift-tests.log"
           result=${PIPESTATUS[0]}
           set -e
           if [ "$result" -ne 0 ]; then
@@ -35,25 +37,25 @@ jobs:
           fi
           exit "$result"
       - name: Test connection helper
-        run: cargo test --manifest-path helper/Cargo.toml --locked
+        run: cargo test --manifest-path macos/helper/Cargo.toml --locked
       - name: Verify release version
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' native/Resources/Info.plist)
+          version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' macos/Resources/Info.plist)
           test "$RELEASE_TAG" = "v$version"
           test -f "docs/releases/$RELEASE_TAG.md"
       - name: Build native application
-        run: native/scripts/build.sh
+        run: macos/scripts/build.sh
       - name: Verify signature and archive
         run: |
-          codesign --verify --deep --strict native/dist/FortiVPNTray.app
-          unzip -t native/dist/FortiVPNTray-native-arm64.zip
+          codesign --verify --deep --strict macos/dist/fortivpntray.app
+          unzip -t macos/dist/fortivpntray-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: FortiVPNTray-native-arm64
-          path: native/dist/FortiVPNTray-native-arm64.zip
+          name: fortivpntray-macos-arm64
+          path: macos/dist/fortivpntray-macos-arm64.zip
           if-no-files-found: error
 
   release:
@@ -66,7 +68,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: FortiVPNTray-native-arm64
+          name: fortivpntray-macos-arm64
           path: release-assets
       - name: Publish verified native application
         env:
@@ -74,15 +76,15 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           cd release-assets
-          sha256sum FortiVPNTray-native-arm64.zip > SHA256SUMS
+          sha256sum fortivpntray-macos-arm64.zip > SHA256SUMS
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # Updating release documentation must not replace published binaries.
             gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
-              --title "FortiVPNTray $RELEASE_TAG" --target "$GITHUB_SHA" \
+              --title "fortivpntray $RELEASE_TAG" --target "$GITHUB_SHA" \
               --notes-file "../docs/releases/$RELEASE_TAG.md"
           else
-            gh release create "$RELEASE_TAG" FortiVPNTray-native-arm64.zip SHA256SUMS \
+            gh release create "$RELEASE_TAG" fortivpntray-macos-arm64.zip SHA256SUMS \
               --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
-              --title "FortiVPNTray $RELEASE_TAG" \
+              --title "fortivpntray $RELEASE_TAG" \
               --notes-file "../docs/releases/$RELEASE_TAG.md"
           fi

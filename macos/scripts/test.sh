@@ -1,9 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-native_dir="$(cd "$script_dir/.." && pwd)"
+macos_dir="$(cd "$script_dir/.." && pwd)"
 developer_dir="${DEVELOPER_DIR:-$(xcode-select -p)}"
-args=(test --disable-xctest --package-path "$native_dir")
+args=(test --disable-xctest --package-path "$macos_dir")
 # Some standalone CLT releases ship Testing.framework without adding its search
 # path to SwiftPM. Full Xcode toolchains discover their frameworks automatically.
 framework_dir="$developer_dir/Library/Developer/Frameworks"

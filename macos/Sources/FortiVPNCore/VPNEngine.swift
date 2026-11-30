@@ -31,8 +31,8 @@ public actor VPNEngine {
 
     public func start(profile: VPNProfile, password: String?, settings: AppSettings) async throws {
         guard pid == nil else { throw VPNError("Disconnect the current session before reconnecting.") }
-        guard FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/openfortivpn") else {
-            throw VPNError("Install openfortivpn first: brew install openfortivpn. This build uses the Apple Silicon Homebrew path.")
+        guard VPNDependencyStatus.inspect().engineInstalled else {
+            throw VPNError("openfortivpn is required. Open Settings → VPN Engine to install it, or run: brew install openfortivpn.")
         }
         let version = try helper.version()
         guard version == AppIdentity.helperVersion else { throw VPNError("The helper version is \(version). Install the bundled version in Settings.") }

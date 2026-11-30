@@ -1,6 +1,9 @@
 import Foundation
 
 public enum AppIdentity {
+    public static let displayName = "fortivpntray"
+    public static let author = "itstone"
+    public static let authorURL = URL(string: "https://github.com/itstone")!
     public static let identifier = "com.itstone.fortivpntray"
     public static let helperLabel = "com.itstone.fortivpntray.helper"
     public static let helperVersion = "0.1.9"
@@ -102,18 +105,28 @@ public enum Validation {
     }
 }
 
+public enum AppTheme: String, Codable, CaseIterable, Identifiable {
+    case dark, light
+    public var id: String { rawValue }
+}
+
 public struct AppSettings: Codable, Equatable {
     public var debugMode = false
     public var helperDeclined = false
     public var dnsFallback = true
+    public var language: AppLanguage = .english
+    public var theme: AppTheme = .dark
     public init() {}
     enum CodingKeys: String, CodingKey {
         case debugMode = "debug_mode", helperDeclined = "helper_declined", dnsFallback = "dns_fallback"
+        case language, theme
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         debugMode = try c.decodeIfPresent(Bool.self, forKey: .debugMode) ?? false
         helperDeclined = try c.decodeIfPresent(Bool.self, forKey: .helperDeclined) ?? false
         dnsFallback = try c.decodeIfPresent(Bool.self, forKey: .dnsFallback) ?? true
+        language = try c.decodeIfPresent(AppLanguage.self, forKey: .language) ?? .english
+        theme = try c.decodeIfPresent(AppTheme.self, forKey: .theme) ?? .dark
     }
 }

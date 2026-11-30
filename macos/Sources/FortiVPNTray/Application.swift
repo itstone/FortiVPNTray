@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItem: NSStatusItem!
     private var subscription: AnyCancellable?
     private var quitting = false
+    private var appliedLanguage: AppLanguage?
+    private var appliedTheme: AppTheme?
     private let popover = NSPopover()
     private var trayController: NSHostingController<TrayView>!
 
@@ -35,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.setActivationPolicy(.regular)
         configureApplicationMenu()
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 560), styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.title = "FortiVPNTray"
+        window.title = AppIdentity.displayName
         window.isReleasedWhenClosed = false
         window.delegate = self
         let hostingView = NSHostingView(rootView: MainView(model: model))
@@ -45,14 +47,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.appearance = NSAppearance(named: .darkAqua)
+        window.appearance = NSAppearance(named: model.appearanceName)
         window.standardWindowButton(.zoomButton)?.isEnabled = false
         // fullSizeContentView includes the title bar; set the outer frame explicitly
         // so AppKit does not add title-bar height to the 400 x 560 design.
         window.setFrame(NSRect(x: 0, y: 0, width: 400, height: 560), display: false)
         window.center()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.toolTip = "FortiVPNTray"
+        statusItem.button?.toolTip = AppIdentity.displayName
         trayController = NSHostingController(rootView: TrayView(model: model,
             openWindow: { [weak self] in self?.showWindow() },
             openSettings: { [weak self] in self?.openSettings() },
@@ -61,12 +63,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         popover.behavior = .transient
         // Immediate transitions keep rapid status-button/window actions deterministic.
         popover.animates = false
-        popover.appearance = NSAppearance(named: .darkAqua)
+        popover.appearance = NSAppearance(named: model.appearanceName)
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover)
+        applyPresentationPreferences()
         refreshStatusIcon()
         subscription = model.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async {
+                self?.applyPresentationPreferences()
                 self?.refreshStatusIcon()
                 self?.resizePopover()
             }
@@ -74,6 +78,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         showWindow()
         if smokeTest {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { Task { await self.runSmokeTest() } }
+        }
+    }
+    private func applyPresentationPreferences() {
+        if appliedLanguage != model.settings.language {
+            appliedLanguage = model.settings.language
+            configureApplicationMenu()
+        }
+        if appliedTheme != model.settings.theme {
+            appliedTheme = model.settings.theme
+            let appearance = NSAppearance(named: model.appearanceName)
+            NSApp.appearance = appearance
+            window?.appearance = appearance
+            popover.appearance = appearance
+            trayController?.view.appearance = appearance
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -96,7 +114,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.mainWindowVisible = true
         NSApp.activate(ignoringOtherApps: true)
     }
-    @objc private func openSettings() { showWindow(); model.settingsVisible = true }
+    @objc private func openSettings() { showWindow(); model.licensesVisible = false; model.settingsVisible = true }
+    @objc private func showLicenses() { showWindow(); model.licensesVisible = true }
     @objc private func togglePopover() {
         if popover.isShown { popover.performClose(nil); return }
         guard let button = statusItem.button else { return }
@@ -113,7 +132,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc private func showAbout() {
         showWindow()
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "FortiVPNTray", .applicationVersion: "0.2.0 · Native Swift", .credits: NSAttributedString(string: "Native SwiftUI + AppKit client. Based on OpenFortiVpn Connect by Wallacy Santos Ferreira. VPN engine: openfortivpn.")])
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
+        let creditText = model.f("Author: %@", AppIdentity.author) + "\nGitHub: " + AppIdentity.authorURL.absoluteString + "\n"
+            + model.t("A native macOS VPN client powered by openfortivpn.") + "\n"
+            + model.t("Third-party attribution and licenses: Open Source & Licenses in the application menu.")
+        let credits = NSMutableAttributedString(string: creditText)
+        credits.addAttribute(.link, value: AppIdentity.authorURL, range: (creditText as NSString).range(of: AppIdentity.authorURL.absoluteString))
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: AppIdentity.displayName, .applicationVersion: version,
+            .credits: credits])
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if model.helperBusy {
@@ -137,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     private func refreshStatusIcon() {
         guard let button = statusItem?.button else { return }
-        let statusText = "FortiVPNTray · \(model.phase.rawValue)"
+        let statusText = "\(AppIdentity.displayName) · \(model.t(model.phase.rawValue))"
         // Reassigning a tooltip during telemetry updates can keep its help tag alive.
         guard button.toolTip != statusText else { return }
         let symbol: String
@@ -162,25 +188,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func configureApplicationMenu() {
         let bar = NSMenu()
         let appItem = NSMenuItem()
-        let appMenu = NSMenu()
-        appMenu.addItem(menuItem("About FortiVPNTray", action: #selector(showAbout)))
-        appMenu.addItem(menuItem("Settings…", action: #selector(openSettings)))
+        let appMenu = NSMenu(title: AppIdentity.displayName)
+        appMenu.addItem(menuItem(model.f("About %@", AppIdentity.displayName), action: #selector(showAbout)))
+        appMenu.addItem(menuItem(model.t("Open Source & Licenses…"), action: #selector(showLicenses)))
+        appMenu.addItem(menuItem(model.t("Settings…"), action: #selector(openSettings)))
         appMenu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quit FortiVPNTray", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: model.f("Quit %@", AppIdentity.displayName), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenu.addItem(quit)
         appItem.submenu = appMenu
         bar.addItem(appItem)
-        let editItem = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
-        let edit = NSMenu(title: "Edit")
+        let editItem = NSMenuItem(title: model.t("Edit"), action: nil, keyEquivalent: "")
+        let edit = NSMenu(title: model.t("Edit"))
         for (title, action, key) in [("Undo", Selector(("undo:")), "z"), ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"), ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")] {
-            edit.addItem(NSMenuItem(title: title, action: action, keyEquivalent: key))
+            edit.addItem(NSMenuItem(title: model.t(title), action: action, keyEquivalent: key))
         }
         editItem.submenu = edit
         bar.addItem(editItem)
-        let windowItem = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
-        let windows = NSMenu(title: "Window")
-        windows.addItem(NSMenuItem(title: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
-        windows.addItem(NSMenuItem(title: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
+        let windowItem = NSMenuItem(title: model.t("Window"), action: nil, keyEquivalent: "")
+        let windows = NSMenu(title: model.t("Window"))
+        windows.addItem(NSMenuItem(title: model.t("Close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        windows.addItem(NSMenuItem(title: model.t("Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"))
         windowItem.submenu = windows
         bar.addItem(windowItem)
         NSApp.mainMenu = bar
@@ -192,7 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         view.cacheDisplay(in: view.bounds, to: bitmap)
         guard let data = bitmap.representation(using: .png, properties: [:]) else { return false }
         do {
-            try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("FortiVPNTray-smoke-\(name).png"))
+            try data.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("fortivpntray-smoke-\(name).png"))
             return true
         } catch { return false }
     }
@@ -200,13 +227,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         var checks: [String: Bool] = [:]
         model.phase = .connecting
         try? await Task.sleep(nanoseconds: 250_000_000)
-        checks["connectingStatusTooltip"] = statusItem.button?.toolTip == "FortiVPNTray · Connecting…"
+        checks["connectingStatusTooltip"] = statusItem.button?.toolTip == "fortivpntray · Connecting…"
         checks["connectingFromTrayKeepsWindowHidden"] = !window.isVisible && NSApp.activationPolicy() == .accessory
         let connectionError = "Synthetic connection failure (no VPN started)."
         model.phase = .failed
         model.error = connectionError
         try? await Task.sleep(nanoseconds: 250_000_000)
-        checks["failedStatusTooltip"] = statusItem.button?.toolTip == "FortiVPNTray · Connection error"
+        checks["failedStatusTooltip"] = statusItem.button?.toolTip == "fortivpntray · Connection error"
         checks["trayConnectionErrorKeepsWindowHidden"] = !window.isVisible && NSApp.activationPolicy() == .accessory
         checks["hiddenConnectionErrorRetained"] = model.error == connectionError && trayController.rootView.model.error == connectionError
         trayController.rootView.openWindow()
@@ -225,12 +252,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // In-process integration check: uses real NSWindow / NSApplication objects,
         // but never starts VPNs, contacts the helper or reads user configuration.
         var checks: [String: Bool] = [:]
+        func descendants(_ view: NSView) -> [NSView] {
+            [view] + view.subviews.flatMap(descendants)
+        }
         checks["nativeHostingView"] = window.contentView is NSHostingView<MainView>
         checks["startupVisible"] = window.isVisible && NSApp.activationPolicy() == .regular
         window.performClose(nil)
         checks["closeHidesWindowAndDock"] = !window.isVisible && NSApp.activationPolicy() == .accessory
         checks["statusItemRetained"] = statusItem.button != nil
-        checks["disconnectedStatusTooltip"] = statusItem.button?.toolTip == "FortiVPNTray · Disconnected"
+        checks["disconnectedStatusTooltip"] = statusItem.button?.toolTip == "fortivpntray · Disconnected"
         showWindow()
         checks["reopenRestoresWindowAndDock"] = window.isVisible && NSApp.activationPolicy() == .regular
         checks["noSessionCreated"] = !model.hasSession && model.profiles.isEmpty
@@ -284,7 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         refreshStatusIcon()
         resizePopover()
         checks["connectedIconDiffers"] = statusItem.button?.image?.tiffRepresentation != disconnectedIcon && statusItem.button?.image?.isTemplate == false
-        checks["connectedStatusTooltip"] = statusItem.button?.toolTip == "FortiVPNTray · Connected"
+        checks["connectedStatusTooltip"] = statusItem.button?.toolTip == "fortivpntray · Connected"
         checks["traySharesLiveTelemetry"] = trayController.rootView.model.ip == "10.2.3.4" && trayController.rootView.model.trafficHistory.count == 60
         var tooltipUpdates = 0
         let tooltipObservation = statusItem.button?.observe(\.toolTip) { _, _ in tooltipUpdates += 1 }
@@ -335,6 +365,111 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try model.save(additional, password: "")
             checks["disconnectedEditingAndSelectionRestored"] = model.mayEdit && model.selectedID == additional.id && model.profiles.contains(additional)
         } catch { checks["disconnectedEditingAndSelectionRestored"] = false }
+        checks["lowercaseApplicationName"] = window.title == "fortivpntray" && Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String == "fortivpntray"
+        if let installer = Bundle.main.url(forResource: "install-openfortivpn", withExtension: "command") {
+            checks["dependencyInstallerBundled"] = FileManager.default.isExecutableFile(atPath: installer.path)
+        } else { checks["dependencyInstallerBundled"] = false }
+        model.settingsVisible = true
+        window.contentView = NSHostingView(rootView: MainView(model: model))
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        checks["dependencySetupSnapshot"] = snapshot(window.contentView!, name: "dependency-setup")
+        model.vpnDependency = VPNDependencyStatus(engineInstalled: false, homebrewInstalled: false)
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        checks["homebrewMissingSnapshot"] = snapshot(window.contentView!, name: "homebrew-missing")
+        model.settingsVisible = false
+        window.contentView = NSHostingView(rootView: MainView(model: model, aboutVisible: true))
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        checks["aboutSnapshot"] = snapshot(window.contentView!, name: "about")
+        model.licensesVisible = true
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        checks["openSourceSnapshot"] = snapshot(window.contentView!, name: "open-source")
+        if let notices = Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "md"),
+           let text = try? String(contentsOf: notices, encoding: .utf8) {
+            checks["thirdPartyNoticesBundled"] = text.contains("LICENSE-UNICODE") && text.contains("Wallacy Santos Ferreira") && text.contains("https://github.com/itstone")
+        } else { checks["thirdPartyNoticesBundled"] = false }
+        checks["rustRuntimeNoticesBundled"] = Bundle.main.url(forResource: "Rust-Standard-Library-Notices", withExtension: "html") != nil
+        // Preference changes must update presentation without reopening a hidden
+        // window or touching a connected session. All session data is synthetic.
+        model.licensesVisible = false
+        window.performClose(nil)
+        model.settings.language = .simplifiedChinese
+        model.settings.theme = .light
+        model.saveSettings()
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        checks["preferencesKeepHiddenWindowHidden"] = !window.isVisible && NSApp.activationPolicy() == .accessory
+        model.activeID = additional.id
+        model.phase = .connected
+        let selectedBeforePreferences = model.selectedID
+        let mainView = NSHostingView(rootView: MainView(model: model))
+        mainView.sizingOptions = []
+        window.contentView = mainView
+        window.setFrame(NSRect(x: window.frame.minX, y: window.frame.minY, width: 400, height: 560), display: false)
+        showWindow()
+        for language in AppLanguage.allCases {
+            for theme in AppTheme.allCases {
+                let name = "\(language.rawValue)-\(theme.rawValue)"
+                model.settings.language = language
+                model.settings.theme = theme
+                model.saveSettings()
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                let menuTitle = language == .simplifiedChinese ? "设置…" : "Settings…"
+                let expectedStatus = language == .simplifiedChinese ? "已连接" : "Connected"
+                checks["\(name)-menuAndTrayLanguage"] = NSApp.mainMenu?.items.first?.submenu?.items.contains(where: { $0.title == menuTitle }) == true && statusItem.button?.toolTip?.contains(expectedStatus) == true
+                let expectedAppearance: NSAppearance.Name = theme == .dark ? .darkAqua : .aqua
+                checks["\(name)-nativeAppearance"] = window.appearance?.bestMatch(from: [.darkAqua, .aqua]) == expectedAppearance && popover.appearance?.bestMatch(from: [.darkAqua, .aqua]) == expectedAppearance
+                checks["\(name)-sessionPreserved"] = model.activeID == additional.id && model.selectedID == selectedBeforePreferences && model.phase == .connected && model.ip == "10.2.3.4"
+                checks["\(name)-mainSnapshot"] = snapshot(window.contentView!, name: "main-\(name)")
+                resizePopover()
+                checks["\(name)-traySnapshot"] = snapshot(trayController.view, name: "tray-\(name)")
+                model.settingsVisible = true
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                checks["\(name)-settingsSnapshot"] = snapshot(window.contentView!, name: "settings-\(name)")
+                let settingsViews = descendants(window.contentView!)
+                let segments = settingsViews.compactMap { $0 as? NSSegmentedControl }
+                checks["\(name)-settingsSegmentedControls"] = segments.count == 2 && segments.allSatisfy { $0.segmentCount == 2 }
+                if let scroll = settingsViews.compactMap({ $0 as? NSScrollView }).first, let document = scroll.documentView {
+                    scroll.scrollerStyle = .overlay
+                    scroll.hasVerticalScroller = true
+                    scroll.flashScrollers()
+                    let scrollerWidth = max(scroll.verticalScroller?.frame.width ?? 15, 15)
+                    checks["\(name)-settingsScrollerClearance"] = !segments.isEmpty && segments.allSatisfy {
+                        let frame = scroll.convert($0.bounds, from: $0)
+                        return scroll.contentView.frame.maxX - frame.maxX >= scrollerWidth
+                    }
+                    let previousOrigin = scroll.contentView.bounds.origin.y
+                    let bottom = document.isFlipped ? max(0, document.bounds.height - scroll.contentView.bounds.height) : 0
+                    scroll.contentView.scroll(to: NSPoint(x: 0, y: bottom))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                    scroll.flashScrollers()
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    checks["\(name)-settingsCanScroll"] = abs(scroll.contentView.bounds.origin.y - previousOrigin) > 1
+                    checks["\(name)-settingsBottomSnapshot"] = snapshot(window.contentView!, name: "settings-bottom-\(name)")
+                } else {
+                    checks["\(name)-settingsScrollerClearance"] = false
+                    checks["\(name)-settingsCanScroll"] = false
+                }
+                model.settingsVisible = false
+            }
+        }
+        window.contentView = NSHostingView(rootView: MainView(model: model, editing: additional))
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        checks["chineseLightReadOnlyProfile"] = snapshot(window.contentView!, name: "profile-zh-Hans-light")
+        window.contentView = NSHostingView(rootView: MainView(model: model, aboutVisible: true))
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        checks["chineseLightAbout"] = snapshot(window.contentView!, name: "about-zh-Hans-light")
+        model.licensesVisible = true
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        checks["chineseLightLicenses"] = snapshot(window.contentView!, name: "licenses-zh-Hans-light")
+        model.licensesVisible = false
+        model.certificate = AppModel.CertificatePrompt(profileID: additional.id, digest: String(repeating: "a", count: 64))
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        checks["chineseLightCertificateSheet"] = window.attachedSheet != nil && window.attachedSheet?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .aqua
+        model.certificate = nil
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        model.error = "Helper unavailable. Install or repair it in Settings before connecting."
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        checks["chineseLightErrorAlert"] = window.attachedSheet != nil && window.attachedSheet?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .aqua
+        model.error = nil
         let data = try! JSONSerialization.data(withJSONObject: checks, options: [.prettyPrinted, .sortedKeys])
         print(String(decoding: data, as: UTF8.self))
         fflush(stdout)

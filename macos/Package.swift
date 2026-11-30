@@ -2,11 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "FortiVPNTray",
+    name: "fortivpntray",
     platforms: [.macOS(.v13)],
     products: [
         .library(name: "FortiVPNCore", targets: ["FortiVPNCore"]),
-        .executable(name: "FortiVPNTray", targets: ["FortiVPNTray"])
+        .executable(name: "fortivpntray", targets: ["FortiVPNTray"])
     ],
     targets: [
         .target(name: "FortiVPNCore"),

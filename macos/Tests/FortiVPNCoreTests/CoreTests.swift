@@ -4,6 +4,72 @@ import Darwin
 @testable import FortiVPNCore
 
 struct CoreTests {
+    @Test func testLanguagePersistsWithoutChangingConnectionSettings() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("fortivpntray-preferences-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ConfigurationStore(directory: directory)
+        var settings = AppSettings()
+        settings.debugMode = true
+        settings.dnsFallback = false
+        settings.language = .simplifiedChinese
+        try store.save(settings: settings)
+        expectEqual(try store.settings(), settings)
+        let legacy = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"debug_mode":true,"dns_fallback":false}"#.utf8))
+        expectEqual(legacy.language, .english)
+        expectTrue(legacy.debugMode)
+        expectFalse(legacy.dnsFallback)
+    }
+    @Test func testLightThemePersistsAndLegacySettingsStayDark() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("fortivpntray-theme-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ConfigurationStore(directory: directory)
+        var settings = AppSettings()
+        settings.theme = .light
+        settings.dnsFallback = false
+        try store.save(settings: settings)
+        expectEqual(try store.settings(), settings)
+        let legacy = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"debug_mode":true,"dns_fallback":false}"#.utf8))
+        expectEqual(legacy.theme, .dark)
+        expectTrue(legacy.debugMode)
+        expectFalse(legacy.dnsFallback)
+    }
+    @Test func testChineseAndEnglishUIStringsPreserveArguments() {
+        let chinese = AppLocalizer(language: .simplifiedChinese)
+        let english = AppLocalizer(language: .english)
+        expectEqual(chinese.text("Settings"), "设置")
+        expectEqual(chinese.text("Connected"), "已连接")
+        expectEqual(chinese.text("Light"), "浅色")
+        expectEqual(english.text("Settings"), "Settings")
+        expectEqual(chinese.format("Delete %@?", "公司 VPN 100%"), "删除 公司 VPN 100%？")
+        expectEqual(chinese.message("The helper version is 0.1.8. Install the bundled version in Settings."), "辅助程序版本为 0.1.8，请在设置中安装内嵌版本。")
+        expectEqual(chinese.message("Running v0.1.8; this app requires v0.1.9."), "当前运行 v0.1.8，此 App 需要 v0.1.9。")
+        expectEqual(english.message("Could not disconnect: system error 42"), "Could not disconnect: system error 42")
+        expectEqual(chinese.message("ERROR: raw gateway detail 123"), "ERROR: raw gateway detail 123")
+        expectEqual(chinese.text("https://github.com/itstone"), "https://github.com/itstone")
+    }
+    @Test func testDependencyInspectionChecksExecutablesIndependently() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("fortivpntray-dependencies-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let engine = directory.appendingPathComponent("openfortivpn")
+        let brew = directory.appendingPathComponent("brew")
+        func inspect() -> VPNDependencyStatus {
+            VPNDependencyStatus.inspect(enginePath: engine.path, homebrewPath: brew.path)
+        }
+        expectFalse(inspect().engineInstalled)
+        expectFalse(inspect().homebrewInstalled)
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: engine)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: engine.path)
+        expectFalse(inspect().engineInstalled)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: engine.path)
+        expectTrue(inspect().engineInstalled)
+        expectFalse(inspect().homebrewInstalled)
+        try Data("#!/bin/sh\nexit 0\n".utf8).write(to: brew)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: brew.path)
+        try FileManager.default.removeItem(at: engine)
+        expectFalse(inspect().engineInstalled)
+        expectTrue(inspect().homebrewInstalled)
+    }
     private func profile() -> VPNProfile {
         var p = VPNProfile(); p.name = "Office"; p.host = "vpn.example.com"; p.username = "alice"
         return p
