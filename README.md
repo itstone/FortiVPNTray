@@ -53,7 +53,7 @@ brew install openfortivpn
 
 ## Download and install
 
-Download the macOS archive from [GitHub Releases](https://github.com/itstone/FortiVPNTray/releases/latest), unzip it, and move the app to Applications. New builds use `fortivpntray-macos-arm64.zip` and `fortivpntray.app`; published releases through v0.2.3 retain the original `FortiVPNTray-native-arm64.zip` and `FortiVPNTray.app` names. The dependency installation shortcut described below is available in the current source and next build, and has not been published yet. The prebuilt app does not require Swift or Rust.
+Download **fortivpntray-macos-arm64.zip** from [GitHub Releases](https://github.com/itstone/FortiVPNTray/releases/latest), unzip it, and move `fortivpntray.app` to Applications. Quit the existing app before replacing it; quitting disconnects an active VPN session. Releases from v0.2.4 use these lowercase names; releases through v0.2.3 retain the original `FortiVPNTray-native-arm64.zip` and `FortiVPNTray.app` names. The prebuilt app does not require Swift or Rust.
 
 Releases include a `SHA256SUMS` file. To verify a download, place both files in the same directory and run:
 
