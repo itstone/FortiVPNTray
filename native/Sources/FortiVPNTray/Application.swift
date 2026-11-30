@@ -136,6 +136,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return .terminateLater
     }
     private func refreshStatusIcon() {
+        guard let button = statusItem?.button else { return }
+        let statusText = "FortiVPNTray · \(model.phase.rawValue)"
+        // Reassigning a tooltip during telemetry updates can keep its help tag alive.
+        guard button.toolTip != statusText else { return }
         let symbol: String
         let color: NSColor?
         switch model.phase {
@@ -144,11 +148,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .failed: symbol = "exclamationmark.shield.fill"; color = .systemRed
         case .disconnected: symbol = "shield"; color = nil
         }
-        var image = NSImage(systemSymbolName: symbol, accessibilityDescription: "FortiVPNTray · \(model.phase.rawValue)")
+        var image = NSImage(systemSymbolName: symbol, accessibilityDescription: statusText)
         if let color { image = image?.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [color])) }
         image?.isTemplate = color == nil
-        statusItem?.button?.image = image
-        statusItem?.button?.toolTip = "FortiVPNTray · \(model.phase.rawValue)"
+        button.image = image
+        button.toolTip = statusText
     }
     private func menuItem(_ title: String, action: Selector) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
@@ -196,11 +200,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         var checks: [String: Bool] = [:]
         model.phase = .connecting
         try? await Task.sleep(nanoseconds: 250_000_000)
+        checks["connectingStatusTooltip"] = statusItem.button?.toolTip == "FortiVPNTray · Connecting…"
         checks["connectingFromTrayKeepsWindowHidden"] = !window.isVisible && NSApp.activationPolicy() == .accessory
         let connectionError = "Synthetic connection failure (no VPN started)."
         model.phase = .failed
         model.error = connectionError
         try? await Task.sleep(nanoseconds: 250_000_000)
+        checks["failedStatusTooltip"] = statusItem.button?.toolTip == "FortiVPNTray · Connection error"
         checks["trayConnectionErrorKeepsWindowHidden"] = !window.isVisible && NSApp.activationPolicy() == .accessory
         checks["hiddenConnectionErrorRetained"] = model.error == connectionError && trayController.rootView.model.error == connectionError
         trayController.rootView.openWindow()
@@ -224,6 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.performClose(nil)
         checks["closeHidesWindowAndDock"] = !window.isVisible && NSApp.activationPolicy() == .accessory
         checks["statusItemRetained"] = statusItem.button != nil
+        checks["disconnectedStatusTooltip"] = statusItem.button?.toolTip == "FortiVPNTray · Disconnected"
         showWindow()
         checks["reopenRestoresWindowAndDock"] = window.isVisible && NSApp.activationPolicy() == .regular
         checks["noSessionCreated"] = !model.hasSession && model.profiles.isEmpty
@@ -277,8 +284,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         refreshStatusIcon()
         resizePopover()
         checks["connectedIconDiffers"] = statusItem.button?.image?.tiffRepresentation != disconnectedIcon && statusItem.button?.image?.isTemplate == false
+        checks["connectedStatusTooltip"] = statusItem.button?.toolTip == "FortiVPNTray · Connected"
         checks["traySharesLiveTelemetry"] = trayController.rootView.model.ip == "10.2.3.4" && trayController.rootView.model.trafficHistory.count == 60
+        var tooltipUpdates = 0
+        let tooltipObservation = statusItem.button?.observe(\.toolTip) { _, _ in tooltipUpdates += 1 }
+        let connectedIcon = statusItem.button?.image
         model.downloadRate = 4096
+        for _ in 0..<3 {
+            model.received += 1024
+            model.sent += 512
+            try? await Task.sleep(nanoseconds: 400_000_000)
+        }
+        tooltipObservation?.invalidate()
+        checks["telemetryDoesNotResetStatusTooltip"] = tooltipObservation != nil && tooltipUpdates == 0
+        checks["telemetryPreservesStatusIcon"] = connectedIcon != nil && statusItem.button?.image === connectedIcon
         checks["traySeesUpdatedTelemetry"] = trayController.rootView.model.downloadRate == 4096
         checks["connectedCardFitsPopover"] = popover.contentSize.height > 300 && popover.contentSize.height < 560
         checks["traySnapshot"] = snapshot(trayController.view, name: "tray")
